@@ -8,8 +8,54 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/kittest"
 	"github.com/vitaliiPsl/crappy-adk/x/history"
+	"github.com/vitaliiPsl/crappy-adk/x/output"
 	"github.com/vitaliiPsl/crappy-adk/x/toolset"
 )
+
+func TestWithConfigAppliesSettingsInOptionOrder(t *testing.T) {
+	model := doneModel(t)
+	temperature := float32(0.25)
+	thinking := kit.ThinkingLevelHigh
+	schema := output.MustFor[assessment]("assessment", "")
+
+	a, err := New(model, history.New(),
+		WithMaxOutputTokens(128),
+		WithConfig(kit.AgentConfig{
+			Instructions: "Assess the result.",
+			Temperature:  &temperature,
+			Thinking:     &thinking,
+			OutputSchema: &schema,
+		}),
+		WithTemperature(0.5),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = a.Run(t.Context(), kit.NewUserMessage(kit.NewTextContent("check")))
+	if !errors.Is(err, kit.ErrInvalidOutput) {
+		t.Fatalf("Run() error = %v, want schema validation failure", err)
+	}
+
+	req := model.CallAt(0)
+	if req.Instructions != "Assess the result." || req.OutputSchema == nil || req.OutputSchema.Name != schema.Name {
+		t.Fatalf("instructions = %q, schema = %+v", req.Instructions, req.OutputSchema)
+	}
+
+	cfg := req.Config
+	if cfg.MaxOutputTokens == nil || *cfg.MaxOutputTokens != 128 ||
+		cfg.Temperature == nil || *cfg.Temperature != 0.5 ||
+		cfg.Thinking == nil || *cfg.Thinking != thinking {
+		t.Fatalf("unexpected generation settings: %+v", cfg)
+	}
+}
+
+func TestWithConfigRejectsInvalidOutputSchema(t *testing.T) {
+	_, err := New(doneModel(t), history.New(), WithConfig(kit.AgentConfig{OutputSchema: &kit.OutputSchema{}}))
+	if err == nil {
+		t.Fatal("New accepted an invalid output schema")
+	}
+}
 
 func TestWithToolsRegistersIntoConfiguredSetImmediately(t *testing.T) {
 	registered := toolset.New()

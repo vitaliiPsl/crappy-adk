@@ -13,6 +13,29 @@ type Options struct {
 
 type Option func(*Options) error
 
+// WithConfig applies the instructions and any non-nil generation and output settings.
+func WithConfig(config kit.AgentConfig) Option {
+	options := []Option{WithInstructions(config.Instructions)}
+
+	if config.Temperature != nil {
+		options = append(options, WithTemperature(*config.Temperature))
+	}
+
+	if config.MaxOutputTokens != nil {
+		options = append(options, WithMaxOutputTokens(*config.MaxOutputTokens))
+	}
+
+	if config.Thinking != nil {
+		options = append(options, WithThinking(*config.Thinking))
+	}
+
+	if config.OutputSchema != nil {
+		options = append(options, WithOutputSchema(*config.OutputSchema))
+	}
+
+	return WithExtensions(options...)
+}
+
 func WithInstructions(text string) Option {
 	return func(a *Options) error {
 		a.config.Instructions = text
