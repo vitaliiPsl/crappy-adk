@@ -375,7 +375,7 @@ func decodeSignature(sig string) []byte {
 }
 
 func convertResponseFinishReason(candidate *genai.Candidate) kit.FinishReason {
-	if candidate.Content != nil {
+	if candidate.FinishReason == genai.FinishReasonStop && candidate.Content != nil {
 		for _, part := range candidate.Content.Parts {
 			if part.FunctionCall != nil {
 				return kit.FinishReasonToolCall
@@ -388,7 +388,8 @@ func convertResponseFinishReason(candidate *genai.Candidate) kit.FinishReason {
 		return kit.FinishReasonStop
 	case genai.FinishReasonMaxTokens:
 		return kit.FinishReasonMaxTokens
-	case genai.FinishReasonSafety:
+	case genai.FinishReasonSafety, genai.FinishReasonBlocklist, genai.FinishReasonProhibitedContent,
+		genai.FinishReasonSPII, genai.FinishReasonImageSafety, genai.FinishReasonRecitation:
 		return kit.FinishReasonSafety
 	default:
 		return kit.FinishReasonUnknown

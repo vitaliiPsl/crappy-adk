@@ -478,6 +478,10 @@ func convertResponse(resp *responses.Response) (kit.ModelResponse, error) {
 	content := make([]kit.Content, 0, len(resp.Output))
 
 	for _, item := range resp.Output {
+		if resp.Status == responses.ResponseStatusIncomplete && item.Type == "function_call" {
+			continue
+		}
+
 		converted, err := convertResponseContent(item)
 		if err != nil {
 			return kit.ModelResponse{}, err
@@ -500,8 +504,10 @@ func convertResponseContent(item responses.ResponseOutputItemUnion) ([]kit.Conte
 	case responses.ResponseOutputMessage:
 		var parts []kit.Content
 		for _, part := range item.Content {
-			if text := part.AsOutputText(); text.Text != "" {
-				parts = append(parts, kit.NewTextContent(text.Text))
+			if part.Refusal != "" {
+				parts = append(parts, kit.NewTextContent(part.Refusal))
+			} else if part.Text != "" {
+				parts = append(parts, kit.NewTextContent(part.Text))
 			}
 		}
 
@@ -548,6 +554,14 @@ func convertResponseToolCall(item responses.ResponseFunctionToolCall) (kit.ToolC
 func convertResponseFinishReason(resp *responses.Response, message kit.Message) kit.FinishReason {
 	switch resp.Status {
 	case responses.ResponseStatusCompleted:
+		for _, item := range resp.Output {
+			for _, part := range item.Content {
+				if part.Type == "refusal" {
+					return kit.FinishReasonSafety
+				}
+			}
+		}
+
 		if len(message.ToolCalls()) > 0 {
 			return kit.FinishReasonToolCall
 		}

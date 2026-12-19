@@ -281,3 +281,41 @@ func TestHandleChunk_ThinkingThenText(t *testing.T) {
 		t.Errorf("text = %q, want %q", text.Text, "Hello")
 	}
 }
+
+func TestStreamPreservesFinishReasonAcrossUsageChunks(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		reason genai.FinishReason
+		want   kit.FinishReason
+	}{
+		{genai.FinishReasonMaxTokens, kit.FinishReasonMaxTokens},
+		{genai.FinishReasonSafety, kit.FinishReasonSafety},
+		{genai.FinishReasonOther, kit.FinishReasonUnknown},
+	} {
+		t.Run(string(test.reason), func(t *testing.T) {
+			response := processChunks(t, []*genai.GenerateContentResponse{
+				textChunk("partial"),
+				toolCallChunk("call", "write", nil),
+				finalChunk(test.reason, 0, 0),
+				{UsageMetadata: &genai.GenerateContentResponseUsageMetadata{CandidatesTokenCount: 5}},
+			}, &recordModelEvents{})
+
+			if response.FinishReason != test.want || len(response.Message.ToolCalls()) != 0 ||
+				kit.ContentsText(response.Message.Content) != "partial" || response.Usage.OutputTokens != 5 {
+				t.Fatalf("response = %+v", response)
+			}
+		})
+	}
+}
+
+func TestStreamReportsBlockedPromptWithoutCandidates(t *testing.T) {
+	t.Parallel()
+
+	response := processChunks(t, []*genai.GenerateContentResponse{{
+		PromptFeedback: &genai.GenerateContentResponsePromptFeedback{BlockReason: genai.BlockedReasonSafety},
+	}}, &recordModelEvents{})
+	if response.FinishReason != kit.FinishReasonSafety {
+		t.Fatalf("finish reason = %q", response.FinishReason)
+	}
+}

@@ -18,12 +18,13 @@ const (
 
 // streamAcc tracks in-flight state across streaming chunks.
 type streamAcc struct {
-	kind     contentKind
-	textBuf  string
-	thinkBuf string
-	thinkSig []byte
-	tools    []kit.Content
-	lastResp *genai.GenerateContentResponse
+	kind         contentKind
+	textBuf      string
+	thinkBuf     string
+	thinkSig     []byte
+	tools        []kit.Content
+	lastResp     *genai.GenerateContentResponse
+	finishReason kit.FinishReason
 }
 
 func newStream(ctx context.Context, model *Model, request kit.ModelRequest) *kit.Stream[kit.ModelEvent, kit.ModelResponse] {
@@ -52,11 +53,19 @@ func newStream(ctx context.Context, model *Model, request kit.ModelRequest) *kit
 func (a *streamAcc) handleChunk(resp *genai.GenerateContentResponse, emit kit.Emitter[kit.ModelEvent]) error {
 	a.lastResp = resp
 
+	if feedback := resp.PromptFeedback; feedback != nil && feedback.BlockReason != "" && feedback.BlockReason != genai.BlockedReasonUnspecified {
+		a.finishReason = kit.FinishReasonSafety
+	}
+
 	if len(resp.Candidates) == 0 {
 		return nil
 	}
 
 	candidate := resp.Candidates[0]
+	if candidate.FinishReason != "" {
+		a.finishReason = convertResponseFinishReason(candidate)
+	}
+
 	if candidate.Content == nil {
 		return nil
 	}
@@ -165,20 +174,15 @@ func (a *streamAcc) result() kit.ModelResponse {
 		content = append(content, kit.NewTextContent(a.textBuf))
 	}
 
-	content = append(content, a.tools...)
+	finishReason := a.finishReason
+	if finishReason == "" {
+		finishReason = kit.FinishReasonUnknown
+	}
 
-	finishReason := kit.FinishReasonUnknown
-	if len(a.tools) > 0 {
+	if len(a.tools) > 0 && (finishReason == kit.FinishReasonStop || finishReason == kit.FinishReasonToolCall) {
 		finishReason = kit.FinishReasonToolCall
-	} else if a.lastResp != nil && len(a.lastResp.Candidates) > 0 {
-		switch a.lastResp.Candidates[0].FinishReason {
-		case genai.FinishReasonStop:
-			finishReason = kit.FinishReasonStop
-		case genai.FinishReasonMaxTokens:
-			finishReason = kit.FinishReasonMaxTokens
-		case genai.FinishReasonSafety:
-			finishReason = kit.FinishReasonSafety
-		}
+
+		content = append(content, a.tools...)
 	}
 
 	var usage kit.Usage

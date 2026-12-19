@@ -2,6 +2,8 @@ package openai
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/openai/openai-go/v3/responses"
 
@@ -21,45 +23,43 @@ func newStream(ctx context.Context, model *Model, request kit.ModelRequest) *kit
 			result        kit.ModelResponse
 			outputContent []kit.Content
 			contentEvents []kit.Content
+			pendingText   strings.Builder
 		)
 		for stream.Next() {
-			event := stream.Current().AsAny()
+			current := stream.Current()
+			event := current.AsAny()
 
 			switch e := event.(type) {
-			case responses.ResponseCompletedEvent:
-				completed, err := convertResponse(&e.Response)
+			case responses.ResponseCompletedEvent, responses.ResponseIncompleteEvent, responses.ResponseFailedEvent:
+				response, err := convertResponse(&current.Response)
 				if err != nil {
 					return result, err
 				}
 
-				result = completed
+				result = response
 			case responses.ResponseOutputItemDoneEvent:
+				if e.Item.Type == "function_call" && e.Item.Status == "incomplete" {
+					continue
+				}
+
 				converted, err := convertResponseContent(e.Item)
 				if err != nil {
 					return result, err
 				}
 
 				outputContent = append(outputContent, converted...)
-
-				if err := handleStreamEvent(event, emit); err != nil {
-					return result, err
-				}
+			case responses.ResponseTextDeltaEvent:
+				pendingText.WriteString(e.Delta)
 			case responses.ResponseTextDoneEvent:
-				contentEvents = append(contentEvents, kit.NewTextContent(e.Text))
+				pendingText.Reset()
 
-				if err := handleStreamEvent(event, emit); err != nil {
-					return result, err
-				}
+				contentEvents = append(contentEvents, kit.NewTextContent(e.Text))
 			case responses.ResponseReasoningSummaryTextDoneEvent:
 				contentEvents = append(contentEvents, kit.NewThinkingContent(e.ItemID, e.Text, ""))
+			}
 
-				if err := handleStreamEvent(event, emit); err != nil {
-					return result, err
-				}
-			default:
-				if err := handleStreamEvent(event, emit); err != nil {
-					return result, err
-				}
+			if err := handleStreamEvent(event, emit); err != nil {
+				return result, err
 			}
 		}
 
@@ -67,22 +67,35 @@ func newStream(ctx context.Context, model *Model, request kit.ModelRequest) *kit
 			return result, mapError(err)
 		}
 
-		return finalizeStreamResponse(result, outputContent, contentEvents), nil
+		result = finalizeStreamResponse(result, outputContent, contentEvents)
+		if pendingText.Len() > 0 && result.Message.TextContent() == nil {
+			result.Message.Content = append(result.Message.Content, kit.NewTextContent(pendingText.String()))
+		}
+
+		return result, nil
 	})
 }
 
 func finalizeStreamResponse(result kit.ModelResponse, outputContent, contentEvents []kit.Content) kit.ModelResponse {
-	if len(result.Message.Content) > 0 {
-		return result
+	if result.FinishReason == "" {
+		result.FinishReason = kit.FinishReasonUnknown
 	}
 
-	if len(outputContent) > 0 {
+	if len(result.Message.Content) == 0 {
+		if len(outputContent) == 0 {
+			outputContent = contentEvents
+		}
+
 		result.Message = kit.NewModelMessage(outputContent...)
-	} else if len(contentEvents) > 0 {
-		result.Message = kit.NewModelMessage(contentEvents...)
 	}
 
-	if len(result.Message.ToolCalls()) > 0 {
+	if result.FinishReason != kit.FinishReasonStop && result.FinishReason != kit.FinishReasonToolCall {
+		result.Message.Content = slices.DeleteFunc(result.Message.Content, func(content kit.Content) bool {
+			return content.Type == kit.ContentTypeToolCall
+		})
+	}
+
+	if result.FinishReason == kit.FinishReasonStop && len(result.Message.ToolCalls()) > 0 {
 		result.FinishReason = kit.FinishReasonToolCall
 	}
 

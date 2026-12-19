@@ -751,3 +751,83 @@ func TestMapErrorFallsBackToHTTPStatus(t *testing.T) {
 		t.Fatalf("mapError() = %q", got)
 	}
 }
+
+func TestModelPreservesStreamFinishReason(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		event    string
+		response string
+		want     kit.FinishReason
+		text     string
+	}{
+		{
+			"token limit", "response.incomplete",
+			`{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"first half"}]},{"type":"function_call","arguments":"{"}]}`,
+			kit.FinishReasonMaxTokens, "first half",
+		},
+		{
+			"filtered", "response.incomplete",
+			`{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}`,
+			kit.FinishReasonSafety, "",
+		},
+		{
+			"refusal", "response.completed",
+			`{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"declined"}]}]}`,
+			kit.FinishReasonSafety, "declined",
+		},
+		{
+			"unknown", "response.incomplete",
+			`{"status":"incomplete","incomplete_details":{"reason":"other"},"output":[]}`,
+			kit.FinishReasonUnknown, "",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: {\"type\":%q,\"sequence_number\":1,\"response\":%s}\n\n", test.event, test.response)
+			}))
+			t.Cleanup(server.Close)
+
+			model, err := New("test", providers.WithBaseURL(server.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := model.Stream(t.Context(), kit.ModelRequest{}).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got.FinishReason != test.want || kit.ContentsText(got.Message.Content) != test.text || len(got.Message.ToolCalls()) != 0 {
+				t.Fatalf("response = %+v, want %q and %q", got, test.want, test.text)
+			}
+		})
+	}
+}
+
+func TestModelKeepsPartialTextWhenStreamEndsWithoutCompletion(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintln(w, `data: {"type":"response.output_text.delta","sequence_number":1,"delta":"partial report"}`)
+		_, _ = fmt.Fprintln(w)
+	}))
+	t.Cleanup(server.Close)
+
+	model, err := New("test", providers.WithBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := model.Stream(t.Context(), kit.ModelRequest{}).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.FinishReason != kit.FinishReasonUnknown || kit.ContentsText(got.Message.Content) != "partial report" {
+		t.Fatalf("response = %+v", got)
+	}
+}
