@@ -1,4 +1,4 @@
-package openai
+package responses
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 
 func newStream(ctx context.Context, model *Model, request kit.ModelRequest) *kit.Stream[kit.ModelEvent, kit.ModelResponse] {
 	return kit.NewStream(func(emit kit.Emitter[kit.ModelEvent]) (kit.ModelResponse, error) {
-		req := buildRequestParams(model.id, request)
+		req := model.buildRequest(model.id, request)
 
 		stream := model.client.Responses.NewStreaming(ctx, req)
 		defer func() {

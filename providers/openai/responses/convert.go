@@ -1,4 +1,4 @@
-package openai
+package responses
 
 import (
 	"encoding/base64"
@@ -17,26 +17,6 @@ const emptyToolResultText = "(no output)"
 
 func blank(text string) bool {
 	return strings.TrimSpace(text) == ""
-}
-
-func convertRequestTools(tools []kit.Tool) []responses.ToolUnionParam {
-	if len(tools) == 0 {
-		return nil
-	}
-
-	result := make([]responses.ToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
-		def := tool.Definition()
-		result = append(result, responses.ToolUnionParam{
-			OfFunction: &responses.FunctionToolParam{
-				Name:        def.Name,
-				Description: openai.String(def.Description),
-				Parameters:  def.Schema,
-			},
-		})
-	}
-
-	return result
 }
 
 func convertRequestMessages(messages []kit.Message) responses.ResponseInputParam {
@@ -589,6 +569,10 @@ func responseError(resp *responses.Response) error {
 	detail := strings.TrimSpace(resp.Error.Message)
 	if detail == "" {
 		detail = string(resp.Error.Code)
+	}
+
+	if err := subscriptionError(string(resp.Error.Code), detail); err != nil {
+		return err
 	}
 
 	switch resp.Error.Code {

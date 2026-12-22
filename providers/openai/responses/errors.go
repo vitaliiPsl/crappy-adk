@@ -1,4 +1,4 @@
-package openai
+package responses
 
 import (
 	"encoding/json"
@@ -13,8 +13,27 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
+func subscriptionError(code, detail string) error {
+	switch code {
+	case "subscription_sharing_usage_limit_exceeded":
+		return fmt.Errorf("%w: %s (see ChatGPT Settings → Usage)", kit.ErrQuotaExceeded, detail)
+	case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":
+		return fmt.Errorf("%w: %s", kit.ErrServerError, detail)
+	case "subscription_sharing_user_not_eligible", "subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported":
+		return fmt.Errorf("%w: %s", kit.ErrInvalidRequest, detail)
+	case "subscription_sharing_invalid_user":
+		return fmt.Errorf("%w: %s", kit.ErrAuthentication, detail)
+	default:
+		return nil
+	}
+}
+
 func mapStreamError(code, message string) error {
 	detail := errorDetail(message, code, 0)
+
+	if err := subscriptionError(code, detail); err != nil {
+		return err
+	}
 
 	switch responses.ResponseErrorCode(code) {
 	case responses.ResponseErrorCodeRateLimitExceeded:
@@ -33,6 +52,10 @@ func mapError(err error) error {
 	}
 
 	detail := openAIErrorDetail(apiErr)
+
+	if err := subscriptionError(apiErr.Code, detail); err != nil {
+		return err
+	}
 
 	switch apiErr.StatusCode {
 	case 401, 403:

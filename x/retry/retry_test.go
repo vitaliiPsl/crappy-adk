@@ -98,6 +98,7 @@ func TestGenerateRetriesTransientFailures(t *testing.T) {
 func TestGenerateDoesNotRetryPermanentFailures(t *testing.T) {
 	tests := []error{
 		kit.ErrInvalidOutput,
+		kit.ErrQuotaExceeded,
 		kit.ErrAuthentication,
 		kit.ErrInvalidRequest,
 		kit.ErrContextLength,

@@ -23,7 +23,8 @@ func Retryable(err error) bool {
 		return false
 	case errors.Is(err, kit.ErrRateLimit), errors.Is(err, kit.ErrServerError):
 		return true
-	case errors.Is(err, kit.ErrAuthentication),
+	case errors.Is(err, kit.ErrQuotaExceeded),
+		errors.Is(err, kit.ErrAuthentication),
 		errors.Is(err, kit.ErrInvalidRequest),
 		errors.Is(err, kit.ErrContextLength),
 		errors.Is(err, kit.ErrInvalidOutput):

@@ -140,11 +140,18 @@ Each model adapter package exposes a `New(...)` constructor that returns a `kit.
 |----------|----------------------------|----------------------------------|
 | Anthropic | `providers/anthropic`     | Anthropic Messages API           |
 | OpenAI    | `providers/openai`        | OpenAI Responses API             |
+| ChatGPT   | `providers/chatgpt`       | Responses API with a ChatGPT plan |
 | Google    | `providers/google`        | Gemini GenerateContent API       |
 
-All three model adapters support extended thinking via `agent.WithThinking(...)` where the underlying model offers it.
+All model adapters support extended thinking via `agent.WithThinking(...)` where the underlying model offers it.
 
-These adapters represent API dialects rather than vendor names. Shared construction options live in `providers`.
+Shared construction options live in `providers`. To build a Responses-compatible adapter, use `providers/openai/responses.NewModel` with a request builder that extends `responses.BaseRequest`.
+
+`providers/chatgpt` requires a credential source. The host application handles sign-in and token refresh. The adapter requests credentials on each call and groups function tools in a namespace.
+
+```go
+model, err := chatgpt.New(modelID, providers.WithCredentials(credentials))
+```
 
 `providers/openai` targets the OpenAI Responses API and can also point at OpenAI-compatible backends (Ollama, LM Studio, gateways):
 
